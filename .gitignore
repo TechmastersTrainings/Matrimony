@@ -92,3 +92,4 @@ logs/
 # Uploads & Media
 backend/uploads/*
 !backend/uploads/.gitkeep
+.neon

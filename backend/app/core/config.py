@@ -53,26 +53,27 @@ class Settings(BaseSettings):
             return [str(i).strip() for i in v if str(i).strip()]
         return ["*"]
 
-    # Database Configuration (Strictly Aiven Cloud MySQL)
+    # Database Configuration (Neon Lakebase Postgres or Managed SQL)
     DATABASE_URL: Optional[str] = None
+    DATABASE_URL_UNPOOLED: Optional[str] = None
     DB_HOST: Optional[str] = None
-    DB_PORT: Optional[int] = 20831
+    DB_PORT: Optional[int] = 5432
     DB_USER: Optional[str] = None
     DB_PASSWORD: Optional[str] = None
-    DB_NAME: Optional[str] = "defaultdb"
+    DB_NAME: Optional[str] = "neondb"
     DB_POOL_SIZE: int = 10
     DB_MAX_OVERFLOW: int = 20
     DB_POOL_TIMEOUT: int = 30
     DB_POOL_RECYCLE: int = 1800
 
     def get_database_url(self) -> str:
-        """Resolves database URL strictly for Aiven Cloud MySQL."""
+        """Resolves database URL from DATABASE_URL or structured DB_* env vars."""
         if self.DATABASE_URL and self.DATABASE_URL.strip():
             return self.DATABASE_URL.strip()
         if self.DB_HOST and self.DB_USER and self.DB_PASSWORD:
-            port = self.DB_PORT or 20831
-            db_name = self.DB_NAME or "defaultdb"
-            return f"mysql+pymysql://{self.DB_USER}:{self.DB_PASSWORD}@{self.DB_HOST}:{port}/{db_name}"
+            port = self.DB_PORT or 5432
+            db_name = self.DB_NAME or "neondb"
+            return f"postgresql+psycopg2://{self.DB_USER}:{self.DB_PASSWORD}@{self.DB_HOST}:{port}/{db_name}?sslmode=require"
         return ""
 
     # Redis Configuration (Upstash Redis)

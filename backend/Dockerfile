@@ -1,11 +1,12 @@
 # Multi-stage production-ready Dockerfile for FastAPI Backend on Render / Cloud
-FROM python:3.11-slim as builder
+FROM python:3.11-slim AS builder
 
 WORKDIR /app
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     default-libmysqlclient-dev \
+    libpq-dev \
     pkg-config \
     && rm -rf /var/lib/apt/lists/*
 
@@ -19,6 +20,7 @@ WORKDIR /app
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libmariadb3 \
+    libpq5 \
     curl \
     && rm -rf /var/lib/apt/lists/*
 

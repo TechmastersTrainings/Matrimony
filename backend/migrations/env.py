@@ -33,7 +33,17 @@ target_metadata = Base.metadata
 
 
 def get_url():
-    url = settings.DATABASE_URL or config.get_main_option("sqlalchemy.url")
+    url = (
+        os.environ.get("DATABASE_URL_UNPOOLED")
+        or os.environ.get("DATABASE_URL")
+        or settings.DATABASE_URL_UNPOOLED
+        or settings.DATABASE_URL
+        or config.get_main_option("sqlalchemy.url")
+    )
+    if url and url.startswith("postgres://"):
+        url = url.replace("postgres://", "postgresql+psycopg2://", 1)
+    elif url and url.startswith("postgresql://"):
+        url = url.replace("postgresql://", "postgresql+psycopg2://", 1)
     if url and "mysql" in url and ("ssl-mode=" in url or "ssl_mode=" in url):
         url = url.replace("?ssl-mode=REQUIRED", "").replace("&ssl-mode=REQUIRED", "")
         url = url.replace("?ssl_mode=REQUIRED", "").replace("&ssl_mode=REQUIRED", "")

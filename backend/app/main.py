@@ -27,13 +27,15 @@ from backend.app.services.payment_service import PaymentService
 # Initialize Sentry Monitoring
 sentry_dsn = os.getenv("SENTRY_DSN") or settings.SENTRY_DSN
 if sentry_dsn:
-    sentry_sdk.init(
-        dsn=sentry_dsn,
-        send_default_pii=True,
-        environment=settings.ENVIRONMENT,
-        traces_sample_rate=1.0 if settings.ENVIRONMENT == "development" else 0.1,
-    )
-    logger.info("Sentry monitoring initialized successfully.")
+    try:
+        sentry_sdk.init(
+            dsn=sentry_dsn,
+            environment=settings.ENVIRONMENT,
+            traces_sample_rate=1.0 if settings.ENVIRONMENT == "development" else 0.1,
+        )
+        logger.info("Sentry monitoring initialized successfully.")
+    except Exception as sentry_err:
+        logger.warning(f"Sentry initialization skipped: {sentry_err}")
 
 
 def seed_default_admin(db: Session):
