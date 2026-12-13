@@ -15,6 +15,7 @@ function LoginFormContent() {
   const [password, setPassword] = useState('');
   const [otpCode, setOtpCode] = useState('');
   const [otpSent, setOtpSent] = useState(false);
+  const [passwordOtpChallenge, setPasswordOtpChallenge] = useState<string | null>(null);
   const [debugOtp, setDebugOtp] = useState<string | null>(null);
 
   const [isLoading, setIsLoading] = useState(false);
@@ -52,9 +53,17 @@ function LoginFormContent() {
       const res = await apiClient.login({
         identifier: identifier.trim(),
         password: loginType === 'password' ? password : undefined,
-        otp_code: loginType === 'otp' ? otpCode : undefined,
+        otp_code: loginType === 'otp' || passwordOtpChallenge ? otpCode : undefined,
         login_type: loginType,
+        require_otp: loginType === 'password' ? true : undefined,
       });
+
+      if (res?.otp_required) {
+        setPasswordOtpChallenge(res.message || `Verification OTP sent to your registered mobile (${res.masked_mobile || ''}).`);
+        if (res.debug_otp) setDebugOtp(res.debug_otp);
+        setIsLoading(false);
+        return;
+      }
 
       alert('Login successful! Welcome back to Shalom.');
 
@@ -109,6 +118,8 @@ function LoginFormContent() {
               type="button"
               onClick={() => {
                 setLoginType('password');
+                setPasswordOtpChallenge(null);
+                setOtpCode('');
                 setError(null);
               }}
               className={`py-2 text-xs font-bold rounded-xl transition-all ${
@@ -123,6 +134,8 @@ function LoginFormContent() {
               type="button"
               onClick={() => {
                 setLoginType('otp');
+                setPasswordOtpChallenge(null);
+                setOtpCode('');
                 setError(null);
               }}
               className={`py-2 text-xs font-bold rounded-xl transition-all ${
@@ -163,24 +176,53 @@ function LoginFormContent() {
             </div>
 
             {loginType === 'password' ? (
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="text-xs font-bold uppercase tracking-wider text-charcoal-700">
-                    Password
-                  </label>
-                  <Link href="/forgot-password" className="text-xs font-bold text-burgundy-700 hover:text-burgundy-800">
-                    Forgot?
-                  </Link>
+              <>
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="text-xs font-bold uppercase tracking-wider text-charcoal-700">
+                      Password
+                    </label>
+                    <Link href="/forgot-password" className="text-xs font-bold text-burgundy-700 hover:text-burgundy-800">
+                      Forgot?
+                    </Link>
+                  </div>
+                  <input
+                    type="password"
+                    required
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Enter password"
+                    className="w-full text-xs font-medium border border-[#ded0ba] rounded-xl p-3.5 bg-white text-charcoal-900 focus:outline-none focus:border-burgundy-600 focus:ring-2 focus:ring-burgundy-600/10 shadow-xs transition-all placeholder:text-charcoal-400"
+                  />
                 </div>
-                <input
-                  type="password"
-                  required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Enter password"
-                  className="w-full text-xs font-medium border border-[#ded0ba] rounded-xl p-3.5 bg-white text-charcoal-900 focus:outline-none focus:border-burgundy-600 focus:ring-2 focus:ring-burgundy-600/10 shadow-xs transition-all placeholder:text-charcoal-400"
-                />
-              </div>
+                {passwordOtpChallenge && (
+                  <div>
+                    <label className="block text-xs font-bold uppercase tracking-wider text-charcoal-700 mb-1.5">
+                      Mobile Verification OTP
+                    </label>
+                    <p className="text-[11px] text-charcoal-600 mb-2">{passwordOtpChallenge}</p>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        maxLength={6}
+                        required
+                        value={otpCode}
+                        onChange={(e) => setOtpCode(e.target.value)}
+                        placeholder="Enter 6-digit OTP code"
+                        className="flex-1 text-xs font-medium border border-[#ded0ba] rounded-xl p-3.5 bg-white text-charcoal-900 focus:outline-none focus:border-burgundy-600 focus:ring-2 focus:ring-burgundy-600/10 shadow-xs transition-all placeholder:text-charcoal-400"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleSendOtp}
+                        disabled={isLoading}
+                        className="px-4 py-3.5 rounded-xl bg-white hover:bg-[#faf6ee] text-charcoal-700 text-xs font-bold transition-all border border-[#ece2d1] shrink-0"
+                      >
+                        Resend
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </>
             ) : (
               <div>
                 <label className="block text-xs font-bold uppercase tracking-wider text-charcoal-700 mb-1.5">

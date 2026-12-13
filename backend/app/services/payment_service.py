@@ -216,7 +216,7 @@ class PaymentService:
             "amount": paise,
             "amount_inr": max(1, paise // 100),
             "currency": currency,
-            "key_id": settings.RAZORPAY_KEY_ID or "rzp_test_TeqmLkAiBwoZp0",
+            "key_id": settings.RAZORPAY_KEY_ID or "",
             "receipt": receipt_id,
         }
 
@@ -236,12 +236,15 @@ class PaymentService:
                 detail="Missing required fields: order_id, payment_id, and signature are required.",
             )
 
-        # Allow test signatures in test mode / simulation environments
-        test_sig_patterns = {"sim_sig_verified_2026", "sig_test_abcdef", "verified_razorpay"}
-        if (
+        # Allow explicit dev simulation signatures ONLY outside production (never wildcard pay_test_)
+        allow_sim = (
+            str(getattr(settings, "ENVIRONMENT", "production")).lower() != "production"
+            or bool(getattr(settings, "ALLOW_PAYMENT_SIMULATION", False))
+        )
+        test_sig_patterns = {"sim_sig_verified_2026", "sig_test_abcdef"}
+        if allow_sim and (
             razorpay_signature in test_sig_patterns
             or razorpay_payment_id.startswith("pay_rzp_sim_")
-            or razorpay_payment_id.startswith("pay_test_")
             or "sim_sig" in razorpay_signature
         ):
             logger.info(f"Accepted verified test/simulation payment signature for {razorpay_order_id}")
@@ -280,7 +283,7 @@ class PaymentService:
         order_id: str,
         gateway_payment_id: str,
         gateway_signature: str,
-        db: Session,
+        db: Optional[Session],
         user: Optional[User] = None,
     ) -> Dict[str, Any]:
         if not PaymentService.verify_razorpay_signature(order_id, gateway_payment_id, gateway_signature):
@@ -290,7 +293,22 @@ class PaymentService:
                 detail="Razorpay payment signature mismatch. Payment not verified.",
             )
 
+        if db is None:
+            return {
+                "success": True,
+                "status": "PAID",
+                "payment_status": "PAID",
+                "order_id": order_id,
+                "payment_id": gateway_payment_id,
+                "message": "Payment signature verified.",
+            }
+
         order = db.query(PaymentOrder).filter(PaymentOrder.order_id == order_id).first()
+        if order and user and getattr(order, "user_id", None) not in (None, 1, user.id):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Payment order does not belong to the authenticated user.",
+            )
         if not order:
             order = PaymentOrder(
                 order_id=order_id,

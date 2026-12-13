@@ -80,18 +80,19 @@ async def get_my_subscription(
 
     # Admin and Super Admin accounts get lifetime access
     if current_user.role in [UserRole.ADMIN, UserRole.SUPER_ADMIN]:
+        now_utc = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
         return {
             "has_active_subscription": True,
             "plan_id": 999,
             "plan_name": "Super Admin All-Access",
             "plan_code": "PREMIUM",
-            "start_date": datetime.datetime.utcnow().isoformat(),
-            "end_date": (datetime.datetime.utcnow() + datetime.timedelta(days=3650)).isoformat(),
+            "start_date": now_utc.isoformat(),
+            "end_date": (now_utc + datetime.timedelta(days=3650)).isoformat(),
             "reveals_used": 0,
             "reveals_limit": 9999,
         }
 
-    now = datetime.datetime.utcnow()
+    now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
     sub = (
         db.query(UserSubscription)
         .filter(

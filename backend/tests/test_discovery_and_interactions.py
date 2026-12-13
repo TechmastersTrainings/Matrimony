@@ -3,7 +3,7 @@ from fastapi import status
 
 
 @pytest.fixture
-def groom_client(client):
+def groom_client(client, admin_headers):
     reg = {
         "mobile_number": "9876543501",
         "email": "groom@example.com",
@@ -25,9 +25,9 @@ def groom_client(client):
         headers=headers,
     )
     client.post("/api/v1/registration/submit", json={"confirmed": True}, headers=headers)
-    # Admin approve
+    # Admin approve (candidate cannot approve own profile)
     me = client.get("/api/v1/registration/me", headers=headers).json()
-    client.post(f"/api/v1/admin/profiles/{me['profile']['id']}/approve", headers=headers)
+    client.post(f"/api/v1/admin/profiles/{me['profile']['id']}/approve", headers=admin_headers)
 
     # Activate subscription
     plans = client.get("/api/v1/subscriptions/plans").json().get("plans", [])
@@ -46,7 +46,7 @@ def groom_client(client):
 
 
 @pytest.fixture
-def bride_client(client):
+def bride_client(client, admin_headers):
     reg = {
         "mobile_number": "9876543502",
         "email": "bride@example.com",
@@ -68,9 +68,9 @@ def bride_client(client):
         headers=headers,
     )
     client.post("/api/v1/registration/submit", json={"confirmed": True}, headers=headers)
-    # Admin approve
+    # Admin approve (candidate cannot approve own profile)
     me = client.get("/api/v1/registration/me", headers=headers).json()
-    client.post(f"/api/v1/admin/profiles/{me['profile']['id']}/approve", headers=headers)
+    client.post(f"/api/v1/admin/profiles/{me['profile']['id']}/approve", headers=admin_headers)
 
     # Activate subscription
     plans = client.get("/api/v1/subscriptions/plans").json().get("plans", [])

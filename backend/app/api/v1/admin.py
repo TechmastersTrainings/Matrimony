@@ -139,7 +139,7 @@ async def list_users(
 async def update_user_status(
     user_id: int,
     payload: UserStatusChangeRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin_user),
     db: Session = Depends(get_db),
 ):
     target_user = db.query(User).filter(User.id == user_id).first()
@@ -279,7 +279,7 @@ async def list_profiles(
 @router.post("/profiles/{profile_id}/approve", summary="Approve Matrimonial Profile")
 async def approve_profile(
     profile_id: int,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin_user),
     db: Session = Depends(get_db),
 ):
     p = AdminService.approve_profile(current_user, profile_id, db)
@@ -290,7 +290,7 @@ async def approve_profile(
 async def reject_profile(
     profile_id: int,
     payload: RejectProfileRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin_user),
     db: Session = Depends(get_db),
 ):
     p = AdminService.reject_profile(current_user, profile_id, payload.reason, db)
@@ -301,7 +301,7 @@ async def reject_profile(
 async def request_changes(
     profile_id: int,
     payload: RequestChangesRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin_user),
     db: Session = Depends(get_db),
 ):
     p = AdminService.request_changes(current_user, profile_id, payload.notes, db)
@@ -317,7 +317,7 @@ class DeleteProfilePayload(BaseModel):
 async def delete_profile(
     profile_id: int,
     payload: Optional[DeleteProfilePayload] = None,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin_user),
     db: Session = Depends(get_db),
 ):
     reason = payload.reason if payload and payload.reason else "Candidate found match / decommissioned"
@@ -330,7 +330,7 @@ async def delete_profile(
 async def moderate_photo(
     photo_id: int,
     payload: ModeratePhotoRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin_user),
     db: Session = Depends(get_db),
 ):
     photo = AdminService.moderate_photo(current_user, photo_id, payload.approved, db)
@@ -413,7 +413,7 @@ async def get_settings(
 @router.post("/settings", summary="Create or Update Platform Setting")
 async def save_setting(
     payload: PlatformSettingRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin_user),
     db: Session = Depends(get_db),
 ):
     setting = db.query(PlatformSetting).filter(PlatformSetting.key == payload.key).first()

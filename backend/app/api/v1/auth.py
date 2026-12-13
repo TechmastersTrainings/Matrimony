@@ -1,3 +1,4 @@
+from typing import Union
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
@@ -5,6 +6,7 @@ from backend.app.core.security import get_current_user
 from backend.app.models.enums import AccountStatus, OtpType
 from backend.app.models.user import User
 from backend.app.schemas.auth import (
+    LoginOtpChallengeResponse,
     LoginRequest,
     MessageResponse,
     RefreshTokenRequest,
@@ -37,15 +39,16 @@ async def register(
     user, debug_otp = await AuthService.register_user(payload, db)
     return MessageResponse(
         success=True,
-        message=f"Registration initiated. Verification OTP sent to {user.mobile_number}.",
+        message=f"Registration initiated. Verification OTP sent via email to {user.email}.",
         debug_otp=debug_otp,
+        delivery_channels=["email"],
     )
 
 
 @router.post(
     "/send-otp",
     response_model=MessageResponse,
-    summary="Send or Resend OTP for Mobile/Email",
+    summary="Send or Resend OTP (Email for Registration, Mobile SMS + Email for Login)",
 )
 async def send_otp(
     payload: SendOtpRequest,
@@ -56,14 +59,20 @@ async def send_otp(
 
     target_clean = payload.target.strip().lower()
     user = AuthService.find_user_by_identifier(payload.target, db)
-    norm_target = user.mobile_number if (user and user.mobile_number and payload.otp_type not in [OtpType.VERIFY_EMAIL, OtpType.EMAIL_VERIFICATION]) else target_clean
+    email_only_types = {OtpType.REGISTRATION, OtpType.VERIFY_EMAIL, OtpType.EMAIL_VERIFICATION}
+    if user and payload.otp_type in email_only_types:
+        norm_target = str(user.email).strip().lower()
+    elif user and user.mobile_number:
+        norm_target = str(user.mobile_number).strip()
+    else:
+        norm_target = target_clean
 
     otp_service = get_otp_service()
-    ok, msg, debug_otp = await otp_service.send_otp(norm_target, payload.otp_type, db)
+    ok, msg, debug_otp, channels = await otp_service.send_otp_with_channels(norm_target, payload.otp_type, db)
     if not ok:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=msg)
 
-    return MessageResponse(success=True, message=msg, debug_otp=debug_otp)
+    return MessageResponse(success=True, message=msg, debug_otp=debug_otp, delivery_channels=channels)
 
 
 @router.post(
@@ -83,8 +92,8 @@ async def verify_otp(
 
 @router.post(
     "/login",
-    response_model=TokenResponse,
-    summary="Login with Password or OTP",
+    response_model=Union[TokenResponse, LoginOtpChallengeResponse],
+    summary="Login with Password (+ Mobile OTP Verification) or OTP",
 )
 async def login(
     payload: LoginRequest,
@@ -106,7 +115,13 @@ async def login(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Password is required for password login.",
             )
-        return await AuthService.login_with_password(payload.identifier, payload.password, db)
+        return await AuthService.login_with_password(
+            payload.identifier,
+            payload.password,
+            db,
+            otp_code=payload.otp_code,
+            require_otp=payload.require_otp,
+        )
 
 
 @router.post(

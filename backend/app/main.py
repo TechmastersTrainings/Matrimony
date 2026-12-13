@@ -1,5 +1,6 @@
 import os
 from contextlib import asynccontextmanager
+from typing import Optional
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -24,9 +25,9 @@ from backend.app.models.user import User
 from backend.app.services.database import Base, get_engine, get_session_factory
 from backend.app.services.payment_service import PaymentService
 
-# Initialize Sentry Monitoring
+# Initialize Sentry Monitoring (disabled in test environments)
 sentry_dsn = os.getenv("SENTRY_DSN") or settings.SENTRY_DSN
-if sentry_dsn:
+if sentry_dsn and str(settings.ENVIRONMENT).lower() not in ("test", "testing"):
     try:
         sentry_sdk.init(
             dsn=sentry_dsn,
@@ -38,45 +39,104 @@ if sentry_dsn:
         logger.warning(f"Sentry initialization skipped: {sentry_err}")
 
 
+def _load_admin_bootstrap_from_r2() -> Optional[dict]:
+    """Optional encrypted/private JSON bootstrap config stored in Cloudflare R2 under ADMIN_R2_KEY."""
+    r2_key = getattr(settings, "ADMIN_R2_KEY", None)
+    if not r2_key:
+        return None
+    try:
+        import json
+        from backend.app.services.storage import CloudflareR2StorageService, get_storage_service
+
+        storage = get_storage_service()
+        if not isinstance(storage, CloudflareR2StorageService):
+            logger.warning("ADMIN_R2_KEY configured, but Cloudflare R2 storage is unavailable.")
+            return None
+        raw = storage.get_file(r2_key)
+        data = json.loads(raw.decode("utf-8"))
+        if isinstance(data, dict):
+            return data
+    except Exception as e:
+        logger.warning(f"Failed to load admin bootstrap config from R2 ({r2_key}): {e}")
+    return None
+
+
 def seed_default_admin(db: Session):
-    admin_email = getattr(settings, "ADMIN_EMAIL", "techmastersinnovations@gmail.com")
-    admin_mobile = getattr(settings, "ADMIN_MOBILE", "9876598765")
-    admin_password = getattr(settings, "ADMIN_PASSWORD", "Fri10Feb@2023")
-    hashed = hash_password(admin_password)
+    """Bootstraps Super Admin strictly from Render env vars or Cloudflare R2 config. Never uses hardcoded credentials."""
+    from backend.app.core.security import verify_password
+    from sqlalchemy.exc import IntegrityError
+
+    admin_email = getattr(settings, "ADMIN_EMAIL", None)
+    admin_mobile = getattr(settings, "ADMIN_MOBILE", None)
+    admin_password = getattr(settings, "ADMIN_PASSWORD", None)
+    admin_password_hash = None
+
+    if not (admin_email and admin_mobile and admin_password):
+        r2_cfg = _load_admin_bootstrap_from_r2()
+        if r2_cfg:
+            admin_email = admin_email or r2_cfg.get("email")
+            admin_mobile = admin_mobile or r2_cfg.get("mobile_number") or r2_cfg.get("mobile")
+            admin_password = admin_password or r2_cfg.get("password")
+            admin_password_hash = r2_cfg.get("password_hash")
+
+    if not admin_email or not admin_mobile or not (admin_password or admin_password_hash):
+        logger.info("No ADMIN bootstrap credentials provided in env/R2; skipping Super Admin auto-seed.")
+        return
+
+    admin_email_clean = str(admin_email).strip().lower()
+    admin_mobile_clean = str(admin_mobile).strip()[-10:]
+    hashed = str(admin_password_hash) if admin_password_hash else hash_password(str(admin_password))
 
     admin_user = db.query(User).filter(
-        (User.email == admin_email) | (User.role == UserRole.SUPER_ADMIN)
+        (User.email == admin_email_clean) | (User.mobile_number == admin_mobile_clean)
     ).first()
-    if not admin_user:
-        admin_user = User(
-            email=admin_email,
-            mobile_number=admin_mobile,
-            password_hash=hashed,
-            role=UserRole.SUPER_ADMIN,
-            account_status=AccountStatus.ACTIVE,
-            is_mobile_verified=True,
-            is_email_verified=True,
-        )
-        db.add(admin_user)
-        db.commit()
-        logger.info(f"Default Super Admin configured: {admin_email}")
-    else:
-        setattr(admin_user, "password_hash", hashed)
-        setattr(admin_user, "email", str(admin_email))
-        setattr(admin_user, "mobile_number", str(admin_mobile))
-        db.commit()
-        logger.info(f"Super Admin password updated: {admin_email}")
+    try:
+        if not admin_user:
+            admin_user = User(
+                email=admin_email_clean,
+                mobile_number=admin_mobile_clean,
+                password_hash=hashed,
+                role=UserRole.SUPER_ADMIN,
+                account_status=AccountStatus.ACTIVE,
+                is_mobile_verified=True,
+                is_email_verified=True,
+            )
+            db.add(admin_user)
+            db.commit()
+            logger.info(f"Super Admin bootstrapped cleanly from external configuration: {admin_email_clean}")
+        else:
+            changed = False
+            if admin_user.role != UserRole.SUPER_ADMIN:
+                setattr(admin_user, "role", UserRole.SUPER_ADMIN)
+                changed = True
+            if admin_password and not verify_password(str(admin_password), str(admin_user.password_hash or "")):
+                setattr(admin_user, "password_hash", hashed)
+                changed = True
+            elif admin_password_hash and admin_user.password_hash != hashed:
+                setattr(admin_user, "password_hash", hashed)
+                changed = True
+            if changed:
+                db.commit()
+                logger.info(f"Super Admin configuration synced for: {admin_email_clean}")
+    except IntegrityError:
+        db.rollback()
+        logger.info("Super Admin already initialized by peer worker.")
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info(f"Starting {settings.APP_NAME} in [{settings.ENVIRONMENT}] environment.")
-    # Initialize DB schema
+    if str(settings.ENVIRONMENT).lower() == "production" and not settings.JWT_SECRET_KEY:
+        raise RuntimeError("JWT_SECRET_KEY must be set in production environment variables.")
+
+    # Initialize & sync DB schema
     try:
+        from backend.app.services.database import ensure_postgres_schema_sync
         engine = get_engine()
         if engine:
             Base.metadata.create_all(bind=engine)
-            logger.info("Database tables verified and created successfully.")
+            ensure_postgres_schema_sync(engine)
+            logger.info("Database tables verified and synced successfully.")
             factory = get_session_factory()
             if factory:
                 with factory() as db:
@@ -99,14 +159,15 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# CORS Configuration - Allow all client origins seamlessly
+# Strict CORS Configuration from settings (prevents arbitrary origin reflection with credentials)
+allowed_origins = settings.CORS_ORIGINS if isinstance(settings.CORS_ORIGINS, list) else []
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_origin_regex=r".*",
+    allow_origins=allowed_origins,
+    allow_origin_regex=r"https://.*\.vercel\.app",
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "Accept", "X-Requested-With"],
 )
 
 # HTTP Anti-Leak & Security Headers Middleware

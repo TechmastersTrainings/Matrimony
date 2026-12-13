@@ -11,31 +11,40 @@ from backend.app.core.logger import logger
 class EmailService:
     @staticmethod
     def _send_smtp_sync(to_email: str, subject: str, html_body: str, text_body: Optional[str] = None) -> bool:
-        """Sends an email synchronously via SMTP (runs in background thread)."""
-        if not settings.SMTP_USER or not settings.SMTP_PASSWORD:
-            logger.warning(f"SMTP not configured. Skipping email to {to_email}")
+        """Sends an email synchronously via Gmail/SMTP (supports TLS 587 and SSL 465)."""
+        smtp_user = (settings.SMTP_USER or settings.SMTP_FROM_EMAIL or "").strip()
+        # Strip accidental spaces in Google 16-char App Passwords
+        smtp_pass = (settings.SMTP_PASSWORD or "").replace(" ", "").strip()
+        if not smtp_user or not smtp_pass:
+            logger.warning(f"SMTP credentials not configured (SMTP_USER/SMTP_PASSWORD). Skipping email to {to_email}")
             return False
 
         try:
             msg = MIMEMultipart("alternative")
-            from_name = getattr(settings, "SMTP_FROM_NAME", "Christian Matrimony")
-            from_addr = getattr(settings, "SMTP_FROM_EMAIL", settings.SMTP_USER)
+            from_name = getattr(settings, "SMTP_FROM_NAME", "Shalom Christian Matrimony")
+            from_addr = (getattr(settings, "SMTP_FROM_EMAIL", None) or smtp_user).strip()
             msg["From"] = f"{from_name} <{from_addr}>"
             msg["To"] = to_email
             msg["Subject"] = subject
 
             # Plain text fallback
-            plain_text = text_body or "Your Christian Matrimony notification."
+            plain_text = text_body or "Your Shalom Christian Matrimony notification."
             msg.attach(MIMEText(plain_text, "plain"))
 
             # HTML content
             msg.attach(MIMEText(html_body, "html"))
 
-            server = smtplib.SMTP(settings.SMTP_HOST or "smtp.gmail.com", settings.SMTP_PORT or 587, timeout=20)
-            server.ehlo()
-            server.starttls()
-            server.ehlo()
-            server.login(settings.SMTP_USER, settings.SMTP_PASSWORD)
+            host = settings.SMTP_HOST or "smtp.gmail.com"
+            port = int(settings.SMTP_PORT or 587)
+            if port == 465:
+                server = smtplib.SMTP_SSL(host, port, timeout=20)
+                server.ehlo()
+            else:
+                server = smtplib.SMTP(host, port, timeout=20)
+                server.ehlo()
+                server.starttls()
+                server.ehlo()
+            server.login(smtp_user, smtp_pass)
             server.sendmail(from_addr, [to_email], msg.as_string())
             server.quit()
 
@@ -232,7 +241,7 @@ class EmailService:
       </ul>
 
       <div class="cta-container">
-        <a href="http://localhost:3000/login" class="cta-button">
+        <a href="{settings.FRONTEND_URL.rstrip('/')}/login" class="cta-button">
           Sign In & Explore Matches →
         </a>
       </div>
@@ -260,7 +269,7 @@ Your matrimonial profile (Reference: CM-{profile_id}) has been reviewed, verifie
 Your profile is now live and discoverable by verified Christian brides and grooms.
 
 Log in to start exploring matches:
-http://localhost:3000/login
+{settings.FRONTEND_URL.rstrip('/')}/login
 
 With blessings,
 Christian Matrimony Team (A Techmasters Innovations Product)
@@ -306,10 +315,11 @@ Christian Matrimony Team (A Techmasters Innovations Product)
           <div style="background:#fffbeb; border-left:4px solid #f59e0b; padding:15px; margin:20px 0; color:#92400e;">
             {notes}
           </div>
-          <p>Please sign in at <a href="http://localhost:3000/login">http://localhost:3000/login</a> to update your profile.</p>
+          <p>Please sign in at <a href="{settings.FRONTEND_URL.rstrip('/')}/login">{settings.FRONTEND_URL.rstrip('/')}/login</a> to update your profile.</p>
           <p style="margin-top:30px; font-size:12px; color:#6b7280;">Christian Matrimony • Techmasters Innovations</p>
         </div>"""
-        plain_text = f"Dear {candidate_name},\n\nChanges requested:\n{notes}\n\nPlease sign in to update: http://localhost:3000/login\n\nChristian Matrimony Team"
+        plain_text = f"Dear {candidate_name},\n\nChanges requested:\n{notes}\n\nPlease sign in to update: {settings.FRONTEND_URL.rstrip('/')}/login\n\nChristian Matrimony Team"
+        return await cls.send_email(to_email, subject, html_body, plain_text)
     @classmethod
     async def send_otp_email(
         cls,

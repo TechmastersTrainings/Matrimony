@@ -1,5 +1,6 @@
 -- Neon Lakebase Postgres Schema for Shalom Christian Matrimony
 -- Execute via direct (unpooled) DATABASE_URL_UNPOOLED
+-- Kept 100% aligned with SQLAlchemy models in backend/app/models/
 
 CREATE TABLE IF NOT EXISTS users (
   id SERIAL PRIMARY KEY,
@@ -14,6 +15,32 @@ CREATE TABLE IF NOT EXISTS users (
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+
+CREATE INDEX IF NOT EXISTS idx_users_account_status ON users (account_status);
+
+CREATE TABLE IF NOT EXISTS refresh_tokens (
+  id SERIAL PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  token_hash VARCHAR(255) NOT NULL UNIQUE,
+  expires_at TIMESTAMP NOT NULL,
+  is_revoked BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_refresh_tokens_user_id ON refresh_tokens (user_id);
+
+CREATE TABLE IF NOT EXISTS otp_verifications (
+  id SERIAL PRIMARY KEY,
+  target VARCHAR(255) NOT NULL,
+  otp_code_hash VARCHAR(255) NOT NULL,
+  otp_type VARCHAR(40) NOT NULL DEFAULT 'REGISTRATION',
+  attempts INTEGER NOT NULL DEFAULT 0,
+  expires_at TIMESTAMP NOT NULL,
+  is_used BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_otp_verifications_target ON otp_verifications (target);
 
 CREATE TABLE IF NOT EXISTS subscription_plans (
   id SERIAL PRIMARY KEY,
@@ -71,10 +98,21 @@ CREATE TABLE IF NOT EXISTS profiles (
   work_location VARCHAR(100),
   father_name VARCHAR(100),
   father_occupation VARCHAR(100),
+  father_mobile VARCHAR(20),
   mother_name VARCHAR(100),
   mother_occupation VARCHAR(100),
+  mother_mobile VARCHAR(20),
   family_status VARCHAR(40) DEFAULT 'MIDDLE_CLASS',
   family_values VARCHAR(40) DEFAULT 'TRADITIONAL',
+  brothers_count INTEGER DEFAULT 0,
+  married_brothers_count INTEGER DEFAULT 0,
+  sisters_count INTEGER DEFAULT 0,
+  married_sisters_count INTEGER DEFAULT 0,
+  about_family TEXT,
+  diet VARCHAR(40) DEFAULT 'NON_VEGETARIAN',
+  smoking VARCHAR(40) DEFAULT 'NO',
+  drinking VARCHAR(40) DEFAULT 'NO',
+  hobbies VARCHAR(255),
   bio TEXT,
   faith_testimony TEXT,
   partner_preferences JSONB,
@@ -82,13 +120,65 @@ CREATE TABLE IF NOT EXISTS profiles (
   completion_percentage INTEGER NOT NULL DEFAULT 15,
   submitted_at TIMESTAMP,
   approved_at TIMESTAMP,
+  rejection_reason TEXT,
+  changes_requested_notes TEXT,
+  approved_data_snapshot JSONB,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
+-- Additive idempotent column migrations for existing deployments
+ALTER TABLE profiles ADD COLUMN IF NOT EXISTS father_mobile VARCHAR(20);
+ALTER TABLE profiles ADD COLUMN IF NOT EXISTS mother_mobile VARCHAR(20);
+ALTER TABLE profiles ADD COLUMN IF NOT EXISTS brothers_count INTEGER DEFAULT 0;
+ALTER TABLE profiles ADD COLUMN IF NOT EXISTS married_brothers_count INTEGER DEFAULT 0;
+ALTER TABLE profiles ADD COLUMN IF NOT EXISTS sisters_count INTEGER DEFAULT 0;
+ALTER TABLE profiles ADD COLUMN IF NOT EXISTS married_sisters_count INTEGER DEFAULT 0;
+ALTER TABLE profiles ADD COLUMN IF NOT EXISTS about_family TEXT;
+ALTER TABLE profiles ADD COLUMN IF NOT EXISTS diet VARCHAR(40) DEFAULT 'NON_VEGETARIAN';
+ALTER TABLE profiles ADD COLUMN IF NOT EXISTS smoking VARCHAR(40) DEFAULT 'NO';
+ALTER TABLE profiles ADD COLUMN IF NOT EXISTS drinking VARCHAR(40) DEFAULT 'NO';
+ALTER TABLE profiles ADD COLUMN IF NOT EXISTS hobbies VARCHAR(255);
+ALTER TABLE profiles ADD COLUMN IF NOT EXISTS rejection_reason TEXT;
+ALTER TABLE profiles ADD COLUMN IF NOT EXISTS changes_requested_notes TEXT;
+ALTER TABLE profiles ADD COLUMN IF NOT EXISTS approved_data_snapshot JSONB;
+
 CREATE INDEX IF NOT EXISTS idx_profiles_gender_status ON profiles (gender, status);
 CREATE INDEX IF NOT EXISTS idx_profiles_denomination ON profiles (denomination);
 CREATE INDEX IF NOT EXISTS idx_profiles_district ON profiles (district);
+CREATE INDEX IF NOT EXISTS idx_profiles_age ON profiles (age);
+CREATE INDEX IF NOT EXISTS idx_profiles_height_cm ON profiles (height_cm);
+CREATE INDEX IF NOT EXISTS idx_profiles_highest_education ON profiles (highest_education);
+CREATE INDEX IF NOT EXISTS idx_profiles_occupation_type ON profiles (occupation_type);
+CREATE INDEX IF NOT EXISTS idx_profiles_annual_income_min ON profiles (annual_income_min);
+
+CREATE TABLE IF NOT EXISTS profile_drafts (
+  id SERIAL PRIMARY KEY,
+  user_id INTEGER NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+  current_step INTEGER NOT NULL DEFAULT 1,
+  draft_data JSONB NOT NULL DEFAULT '{}'::jsonb,
+  last_saved_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS profile_photos (
+  id SERIAL PRIMARY KEY,
+  profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  r2_key VARCHAR(255) NOT NULL,
+  r2_url VARCHAR(500) NOT NULL,
+  thumbnail_url VARCHAR(500),
+  is_primary BOOLEAN NOT NULL DEFAULT FALSE,
+  order_index INTEGER NOT NULL DEFAULT 0,
+  status VARCHAR(40) NOT NULL DEFAULT 'PENDING_REVIEW',
+  width INTEGER,
+  height INTEGER,
+  file_size_bytes INTEGER,
+  content_type VARCHAR(50) NOT NULL DEFAULT 'image/jpeg',
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_profile_photos_profile_id ON profile_photos (profile_id);
+CREATE INDEX IF NOT EXISTS idx_profile_photos_status ON profile_photos (status);
 
 CREATE TABLE IF NOT EXISTS user_subscriptions (
   id SERIAL PRIMARY KEY,
@@ -100,6 +190,8 @@ CREATE TABLE IF NOT EXISTS user_subscriptions (
   reveals_used INTEGER NOT NULL DEFAULT 0,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+
+CREATE INDEX IF NOT EXISTS idx_user_subscriptions_user_id ON user_subscriptions (user_id);
 
 CREATE TABLE IF NOT EXISTS payment_orders (
   id SERIAL PRIMARY KEY,
@@ -116,6 +208,8 @@ CREATE TABLE IF NOT EXISTS payment_orders (
   paid_at TIMESTAMP
 );
 
+CREATE INDEX IF NOT EXISTS idx_payment_orders_user_id ON payment_orders (user_id);
+
 CREATE TABLE IF NOT EXISTS contact_reveal_requests (
   id SERIAL PRIMARY KEY,
   requester_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -129,23 +223,150 @@ CREATE TABLE IF NOT EXISTS contact_reveal_requests (
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE INDEX IF NOT EXISTS idx_contact_reveal_requester ON contact_reveal_requests (requester_id);
+CREATE INDEX IF NOT EXISTS idx_contact_reveal_target ON contact_reveal_requests (target_id);
+
 CREATE TABLE IF NOT EXISTS user_interests (
   id SERIAL PRIMARY KEY,
   sender_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   receiver_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   status VARCHAR(30) NOT NULL DEFAULT 'PENDING',
-  message TEXT,
+  message VARCHAR(255),
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  responded_at TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+ALTER TABLE user_interests ADD COLUMN IF NOT EXISTS responded_at TIMESTAMP;
+CREATE INDEX IF NOT EXISTS idx_user_interests_sender ON user_interests (sender_id);
+CREATE INDEX IF NOT EXISTS idx_user_interests_receiver ON user_interests (receiver_id);
+
+CREATE TABLE IF NOT EXISTS user_blocks (
+  id SERIAL PRIMARY KEY,
+  blocker_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  blocked_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  reason VARCHAR(255),
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_blocks_blocker ON user_blocks (blocker_id);
+CREATE INDEX IF NOT EXISTS idx_user_blocks_blocked ON user_blocks (blocked_id);
+
+CREATE TABLE IF NOT EXISTS user_reports (
+  id SERIAL PRIMARY KEY,
+  reporter_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  reported_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  report_type VARCHAR(40) NOT NULL,
+  description TEXT NOT NULL,
+  evidence_url VARCHAR(500),
+  status VARCHAR(40) NOT NULL DEFAULT 'PENDING',
+  admin_notes TEXT,
+  resolved_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+
+CREATE INDEX IF NOT EXISTS idx_user_reports_reporter ON user_reports (reporter_id);
+CREATE INDEX IF NOT EXISTS idx_user_reports_reported ON user_reports (reported_user_id);
 
 CREATE TABLE IF NOT EXISTS chat_messages (
   id SERIAL PRIMARY KEY,
   sender_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   receiver_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  content TEXT NOT NULL,
-  is_moderated BOOLEAN NOT NULL DEFAULT FALSE,
+  message_text TEXT NOT NULL DEFAULT '',
+  is_read BOOLEAN NOT NULL DEFAULT FALSE,
+  read_at TIMESTAMP,
+  is_redacted BOOLEAN NOT NULL DEFAULT FALSE,
+  redaction_reason VARCHAR(100),
+  attachment_url VARCHAR(500),
+  attachment_type VARCHAR(50),
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS message_text TEXT;
+ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS is_read BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS read_at TIMESTAMP;
+ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS is_redacted BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS redaction_reason VARCHAR(100);
+ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS attachment_url VARCHAR(500);
+ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS attachment_type VARCHAR(50);
+
+CREATE INDEX IF NOT EXISTS idx_chat_messages_sender ON chat_messages (sender_id);
+CREATE INDEX IF NOT EXISTS idx_chat_messages_receiver ON chat_messages (receiver_id);
+CREATE INDEX IF NOT EXISTS idx_chat_messages_created ON chat_messages (created_at);
+
+CREATE TABLE IF NOT EXISTS chat_moderation_events (
+  id SERIAL PRIMARY KEY,
+  message_id INTEGER,
+  sender_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  receiver_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  event_type VARCHAR(50) NOT NULL DEFAULT 'CONTACT_SHARING_ATTEMPT',
+  severity VARCHAR(30) NOT NULL DEFAULT 'HIGH',
+  detection_source VARCHAR(50) NOT NULL DEFAULT 'DETERMINISTIC_RULES',
+  detection_category VARCHAR(60) NOT NULL,
+  action_taken VARCHAR(30) NOT NULL DEFAULT 'REDACT',
+  redacted_snippet VARCHAR(255),
+  review_status VARCHAR(30) NOT NULL DEFAULT 'PENDING',
+  reviewed_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  reviewed_at TIMESTAMP,
+  admin_notes TEXT,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_chat_mod_events_sender ON chat_moderation_events (sender_id);
+CREATE INDEX IF NOT EXISTS idx_chat_mod_events_status ON chat_moderation_events (review_status);
+
+CREATE TABLE IF NOT EXISTS user_chat_restrictions (
+  id SERIAL PRIMARY KEY,
+  user_id INTEGER NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+  is_restricted BOOLEAN NOT NULL DEFAULT TRUE,
+  reason VARCHAR(255) NOT NULL,
+  restricted_until TIMESTAMP,
+  violation_count INTEGER NOT NULL DEFAULT 1,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS profile_verifications (
+  id SERIAL PRIMARY KEY,
+  profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  automated_checks_passed BOOLEAN NOT NULL DEFAULT FALSE,
+  checks_detail JSONB NOT NULL DEFAULT '{}'::jsonb,
+  flagged_reasons JSONB NOT NULL DEFAULT '[]'::jsonb,
+  moderator_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  moderator_notes TEXT,
+  rejection_reason TEXT,
+  changes_requested_notes TEXT,
+  verified_at TIMESTAMP,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_profile_verifications_profile_id ON profile_verifications (profile_id);
+
+CREATE TABLE IF NOT EXISTS audit_logs (
+  id SERIAL PRIMARY KEY,
+  admin_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  action VARCHAR(60) NOT NULL,
+  target_entity VARCHAR(50) NOT NULL,
+  target_id INTEGER NOT NULL,
+  old_value JSONB,
+  new_value JSONB,
+  reason TEXT,
+  ip_address VARCHAR(50),
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_audit_logs_admin ON audit_logs (admin_user_id);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_action ON audit_logs (action);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_target_id ON audit_logs (target_id);
+
+CREATE TABLE IF NOT EXISTS platform_settings (
+  id SERIAL PRIMARY KEY,
+  key VARCHAR(100) NOT NULL UNIQUE,
+  value JSONB NOT NULL,
+  description TEXT,
+  category VARCHAR(50) NOT NULL DEFAULT 'GENERAL',
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
 -- Seed default subscription plans idempotently

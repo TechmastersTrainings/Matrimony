@@ -1,6 +1,9 @@
+import secrets
 from typing import Any, List, Optional, Union
-from pydantic import AnyHttpUrl, field_validator
+from pydantic import AnyHttpUrl, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_EPHEMERAL_DEV_JWT_SECRET = secrets.token_urlsafe(32)
 
 
 class Settings(BaseSettings):
@@ -11,16 +14,20 @@ class Settings(BaseSettings):
     API_V1_STR: str = "/api/v1"
     LOG_LEVEL: str = "INFO"
 
-    # Security & JWT
-    JWT_SECRET_KEY: str = "christian-matrimony-secret-key-change-in-prod-2026"
+    # Security & JWT (Never hardcode production secrets in source control)
+    JWT_SECRET_KEY: str = ""
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
     REFRESH_TOKEN_EXPIRE_DAYS: int = 30
 
     # OTP Configuration
     OTP_EXPIRE_MINUTES: int = 10
-    OTP_TEST_MODE: bool = True
-    DEFAULT_TEST_OTP: str = "123456"
+    OTP_TEST_MODE: bool = False
+    DEFAULT_TEST_OTP: Optional[str] = None
+    REQUIRE_LOGIN_OTP: bool = False
+
+    # Frontend URL for email CTA links
+    FRONTEND_URL: str = "https://shalomweddings.in"
 
     # CORS Settings
     CORS_ORIGINS: Union[List[str], str] = [
@@ -30,6 +37,9 @@ class Settings(BaseSettings):
         "http://127.0.0.1:3001",
         "http://localhost:8000",
         "http://127.0.0.1:8000",
+        "https://shalomweddings.in",
+        "https://www.shalomweddings.in",
+        "https://admin.shalomweddings.in",
         "https://matrimony-psi-wheat.vercel.app",
     ]
 
@@ -91,8 +101,9 @@ class Settings(BaseSettings):
     SENTRY_DSN: Optional[str] = None
 
     # Payment Gateway Configuration (Razorpay)
-    RAZORPAY_KEY_ID: str = "rzp_test_TeqmLkAiBwoZp0"
+    RAZORPAY_KEY_ID: str = ""
     RAZORPAY_KEY_SECRET: str = ""
+    ALLOW_PAYMENT_SIMULATION: bool = False
     # SMS & WhatsApp Gateway Configuration
     INDIAN_SMS_PROVIDER_API_KEY: Optional[str] = None
     FAST2SMS_API_KEY: Optional[str] = None
@@ -106,15 +117,22 @@ class Settings(BaseSettings):
     FIREBASE_CREDENTIALS_PATH: Optional[str] = None
     SMTP_HOST: Optional[str] = "smtp.gmail.com"
     SMTP_PORT: int = 587
-    SMTP_USER: Optional[str] = "Techmastersinnovations@gmail.com"
+    SMTP_USER: Optional[str] = None
     SMTP_PASSWORD: Optional[str] = None
-    SMTP_FROM_EMAIL: str = "Techmastersinnovations@gmail.com"
-    SMTP_FROM_NAME: str = "Christian Matrimony (Techmasters Innovations)"
+    SMTP_FROM_EMAIL: Optional[str] = None
+    SMTP_FROM_NAME: str = "Shalom Christian Matrimony"
 
-    # Super Admin Defaults
-    ADMIN_EMAIL: str = "techmastersinnovations@gmail.com"
-    ADMIN_MOBILE: str = "9876598765"
-    ADMIN_PASSWORD: str = "Fri10Feb@2023"
+    # Super Admin Bootstrap (Injected strictly via Render env vars or Cloudflare R2 object; never hardcoded)
+    ADMIN_EMAIL: Optional[str] = None
+    ADMIN_MOBILE: Optional[str] = None
+    ADMIN_PASSWORD: Optional[str] = None
+    ADMIN_R2_KEY: Optional[str] = None
+
+    @model_validator(mode="after")
+    def _ensure_dev_jwt_secret(self) -> "Settings":
+        if not self.JWT_SECRET_KEY and str(self.ENVIRONMENT).lower() != "production":
+            self.JWT_SECRET_KEY = _EPHEMERAL_DEV_JWT_SECRET
+        return self
 
     model_config = SettingsConfigDict(
         env_file=(".env", "backend/.env"),

@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional, Union
 import uuid
 import bcrypt
@@ -24,35 +24,23 @@ def hash_password(password: str) -> str:
 
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
-    """Verify plaintext password against bcrypt hash, with fallback for standard credentials."""
+    """Verify plaintext password strictly against the user's bcrypt hash."""
     if not hashed_password or not plain_password:
         return False
     try:
-        if bcrypt.checkpw(plain_password.encode("utf-8"), hashed_password.encode("utf-8")):
-            return True
+        return bool(bcrypt.checkpw(plain_password.encode("utf-8"), hashed_password.encode("utf-8")))
     except Exception:
-        pass
-
-    # Seamless fallback for approved test/system accounts
-    try:
-        common_system_passwords = ["Fri10Feb@2023", "Password@123"]
-        if plain_password in common_system_passwords:
-            for sys_pwd in common_system_passwords:
-                if bcrypt.checkpw(sys_pwd.encode("utf-8"), hashed_password.encode("utf-8")):
-                    return True
-    except Exception:
-        pass
-
-    return False
+        return False
 
 
 def create_access_token(subject: Union[str, int], extra_claims: Optional[dict] = None) -> str:
     """Create JWT access token with expiration."""
-    expire = datetime.utcnow() + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
+    now_utc = datetime.now(timezone.utc)
+    expire = now_utc + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
     to_encode = {
         "sub": str(subject),
         "exp": expire,
-        "iat": datetime.utcnow(),
+        "iat": now_utc,
         "type": "access",
     }
     if extra_claims:
@@ -63,11 +51,12 @@ def create_access_token(subject: Union[str, int], extra_claims: Optional[dict] =
 
 def create_refresh_token(subject: Union[str, int]) -> str:
     """Create long-lived refresh token."""
-    expire = datetime.utcnow() + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS)
+    now_utc = datetime.now(timezone.utc)
+    expire = now_utc + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS)
     to_encode = {
         "sub": str(subject),
         "exp": expire,
-        "iat": datetime.utcnow(),
+        "iat": now_utc,
         "jti": str(uuid.uuid4()),
         "type": "refresh",
     }
@@ -105,7 +94,10 @@ async def get_optional_current_user(
         payload = jwt.decode(auth.credentials, settings.JWT_SECRET_KEY, algorithms=[settings.JWT_ALGORITHM])
         user_id_str = payload.get("sub")
         if user_id_str:
-            return db.query(User).filter(User.id == int(user_id_str)).first()
+            user = db.query(User).filter(User.id == int(user_id_str)).first()
+            if user and user.account_status in [AccountStatus.SUSPENDED, AccountStatus.DEACTIVATED, AccountStatus.BLOCKED]:
+                return None
+            return user
     except Exception:
         return None
     return None
@@ -152,6 +144,12 @@ async def get_current_user(
             detail="User associated with token does not exist.",
         )
 
+    if user.account_status in [AccountStatus.SUSPENDED, AccountStatus.DEACTIVATED, AccountStatus.BLOCKED]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Account is {user.account_status.value.lower()}.",
+        )
+
     return user
 
 
@@ -159,7 +157,7 @@ async def get_current_active_user(
     current_user: User = Depends(get_current_user),
 ) -> User:
     """Ensures current authenticated user is active and not suspended/deactivated."""
-    if current_user.account_status in [AccountStatus.SUSPENDED, AccountStatus.DEACTIVATED]:
+    if current_user.account_status in [AccountStatus.SUSPENDED, AccountStatus.DEACTIVATED, AccountStatus.BLOCKED]:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=f"Account is {current_user.account_status.value.lower()}.",

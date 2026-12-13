@@ -90,8 +90,8 @@ function RegisterFormContent() {
         manager_relation: managerRelation || undefined,
       });
 
-      alert('Account created successfully! Please enter the 6-digit OTP code sent to your mobile to verify your account.');
-      router.push(`/verify?target=${encodeURIComponent(mobileNumber.trim())}`);
+      alert(`Account created successfully! Please enter the 6-digit verification OTP sent to your email (${email.trim()}).`);
+      router.push(`/verify?target=${encodeURIComponent(email.trim())}&sent=1`);
     } catch (err: any) {
       setError(err.message || 'Registration failed. Please check your information.');
     } finally {

@@ -27,3 +27,14 @@ def test_api_v1_health_endpoint(client):
     data = response.json()
     assert "status" in data
     assert data["version"] == "1.0.0"
+
+
+def test_unit_clean_db_url_normalizes_neon_and_mysql():
+    from backend.app.services.database import clean_db_url
+
+    neon_raw = 'psql \'postgresql://user:pass@ep-cool-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require&channel_binding=require\''
+    cleaned = clean_db_url(neon_raw)
+    assert cleaned is not None
+    assert cleaned.startswith("postgresql+psycopg2://")
+    assert "channel_binding=" not in cleaned
+    assert "sslmode=require" in cleaned

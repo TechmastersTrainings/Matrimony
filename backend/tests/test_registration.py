@@ -80,8 +80,15 @@ def test_draft_save_resume_and_submit_lifecycle(client, auth_token):
     assert submit_data["submitted_at"] is not None
 
 
-def test_admin_list_users(client, auth_token):
-    res = client.get("/api/v1/admin/users")
+def test_admin_list_users(client, auth_token, admin_headers):
+    # Unauthenticated and non-admin candidates must be rejected
+    unauth_res = client.get("/api/v1/admin/users")
+    assert unauth_res.status_code == status.HTTP_401_UNAUTHORIZED
+
+    cand_res = client.get("/api/v1/admin/users", headers={"Authorization": f"Bearer {auth_token}"})
+    assert cand_res.status_code == status.HTTP_403_FORBIDDEN
+
+    res = client.get("/api/v1/admin/users", headers=admin_headers)
     assert res.status_code == status.HTTP_200_OK
     data = res.json()
     assert "total" in data

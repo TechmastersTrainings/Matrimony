@@ -56,7 +56,7 @@ export function RazorpayCheckoutButton({
       const keyId =
         order.key_id ||
         process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID ||
-        'rzp_test_TeqmLkAiBwoZp0';
+        '';
 
       const userEmail =
         typeof window !== 'undefined'

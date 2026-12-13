@@ -91,10 +91,10 @@ class AuthService:
         db.commit()
         db.refresh(new_user)
 
-        # 6. Send Registration OTP
+        # 6. Send Registration OTP strictly via user's EMAIL address
         otp_service = get_otp_service()
-        ok, msg, debug_otp = await otp_service.send_otp(mobile_clean, OtpType.REGISTRATION, db)
-        logger.info(f"User registration initialized: {new_user_id} ({mobile_clean}) - OTP status: {ok}")
+        ok, msg, debug_otp = await otp_service.send_otp(email_clean, OtpType.REGISTRATION, db)
+        logger.info(f"User registration initialized: {new_user_id} ({email_clean}) - Email OTP status: {ok}")
 
         return new_user, debug_otp
 
@@ -120,7 +120,7 @@ class AuthService:
         raw_refresh = create_refresh_token(subject=user_id_val)
         refresh_hash = hashlib.sha256(raw_refresh.encode("utf-8")).hexdigest()
 
-        now_utc = datetime.now(timezone.utc)
+        now_utc = datetime.now(timezone.utc).replace(tzinfo=None)
         refresh_record = RefreshToken(
             user_id=user_id_val,
             token_hash=refresh_hash,
@@ -178,18 +178,16 @@ class AuthService:
             if user:
                 return user
 
-        # 3. Email prefix / alias match (e.g., sachin.anil@outlook.com matches sachin.anil@email.com)
-        if "@" in ident_clean:
-            prefix = ident_clean.split("@")[0].strip()
-            if prefix:
-                user = db.query(User).filter(User.email.like(f"{prefix}@%")).first()
-                if user:
-                    return user
-
         return None
 
     @staticmethod
-    async def login_with_password(identifier: str, password: str, db: Session) -> TokenResponse:
+    async def login_with_password(
+        identifier: str,
+        password: str,
+        db: Session,
+        otp_code: Optional[str] = None,
+        require_otp: Optional[bool] = None,
+    ):
         user = AuthService.find_user_by_identifier(identifier, db)
 
         pwd_hash: str = str(getattr(user, "password_hash", "") or "")
@@ -199,11 +197,54 @@ class AuthService:
                 detail="Invalid credentials. Please check your mobile/email and password.",
             )
 
-        if user.account_status in [AccountStatus.SUSPENDED, AccountStatus.DEACTIVATED]:
+        if user.account_status in [AccountStatus.SUSPENDED, AccountStatus.DEACTIVATED, AccountStatus.BLOCKED]:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=f"Your account is {user.account_status.value.lower()}. Please contact support.",
             )
+
+        need_otp = bool(settings.REQUIRE_LOGIN_OTP) or bool(require_otp)
+        if need_otp:
+            from backend.app.schemas.auth import LoginOtpChallengeResponse
+
+            user_mobile = str(getattr(user, "mobile_number", "") or "")
+            user_email = str(getattr(user, "email", "") or "").lower()
+            masked = ("******" + user_mobile[-4:]) if len(user_mobile) >= 4 else "******"
+            otp_service = get_otp_service()
+
+            if not otp_code:
+                ok, msg, debug_otp, channels = await otp_service.send_otp_with_channels(
+                    user_mobile or user_email, OtpType.LOGIN, db
+                )
+                if not ok:
+                    raise HTTPException(
+                        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                        detail=msg,
+                    )
+                return LoginOtpChallengeResponse(
+                    otp_required=True,
+                    delivery_channel="mobile_sms" if any(c.startswith("sms_") for c in channels) else "email",
+                    delivery_target=user_mobile or user_email,
+                    masked_mobile=masked,
+                    message=f"Password verified. Enter the 6-digit login OTP sent to {masked} / email.",
+                    debug_otp=debug_otp,
+                    delivery_channels=channels,
+                )
+
+            candidate_targets = [t for t in [user_mobile, user_email, identifier.strip().lower()] if t]
+            verified = False
+            msg = "Invalid or expired OTP."
+            for t in candidate_targets:
+                verified, msg = otp_service.verify_otp(t, otp_code, OtpType.LOGIN, db)
+                if verified:
+                    break
+            if not verified:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=msg)
+            setattr(user, "is_mobile_verified", True)
+            if getattr(user, "account_status", None) == AccountStatus.PENDING_VERIFICATION:
+                setattr(user, "account_status", AccountStatus.ACTIVE)
+            db.commit()
+            db.refresh(user)
 
         return AuthService.create_user_tokens(user, db)
 
@@ -217,6 +258,12 @@ class AuthService:
                 detail="No account found matching this mobile number or email.",
             )
 
+        if user.account_status in [AccountStatus.SUSPENDED, AccountStatus.DEACTIVATED, AccountStatus.BLOCKED]:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Your account is {user.account_status.value.lower()}. Please contact support.",
+            )
+
         target_clean = target.strip().lower()
         user_mobile = str(getattr(user, "mobile_number", "") or "").lower()
         user_email = str(getattr(user, "email", "") or "").lower()
@@ -224,15 +271,18 @@ class AuthService:
         otp_service = get_otp_service()
         candidate_targets = list(dict.fromkeys([target_clean, user_mobile, user_email]))
         verified = False
+        matched_type: Optional[OtpType] = None
         msg = "Invalid or expired OTP."
         for t in candidate_targets:
             if not t:
                 continue
             verified, msg = otp_service.verify_otp(t, otp_code, OtpType.LOGIN, db)
             if verified:
+                matched_type = OtpType.LOGIN
                 break
             verified, msg = otp_service.verify_otp(t, otp_code, OtpType.REGISTRATION, db)
             if verified:
+                matched_type = OtpType.REGISTRATION
                 break
 
         if not verified:
@@ -241,12 +291,10 @@ class AuthService:
                 detail=msg,
             )
 
-        # Mark verified and active
-        if target_clean in [user_mobile, user_mobile.replace("+91", "")]:
-            setattr(user, "is_mobile_verified", True)
-        elif target_clean == user_email:
+        # Mark email verified on registration OTP, and mobile verified on login/mobile OTP
+        if matched_type == OtpType.REGISTRATION or target_clean == user_email:
             setattr(user, "is_email_verified", True)
-        else:
+        if matched_type == OtpType.LOGIN or target_clean in [user_mobile, user_mobile.replace("+91", "")]:
             setattr(user, "is_mobile_verified", True)
 
         if getattr(user, "account_status", None) == AccountStatus.PENDING_VERIFICATION:
@@ -266,6 +314,20 @@ class AuthService:
                 detail="Invalid token type for refresh.",
             )
 
+        refresh_hash = hashlib.sha256(refresh_token.encode("utf-8")).hexdigest()
+        token_row = db.query(RefreshToken).filter(RefreshToken.token_hash == refresh_hash).first()
+        if not token_row or token_row.is_revoked:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Refresh token has been revoked or is invalid.",
+            )
+        now_utc = datetime.now(timezone.utc).replace(tzinfo=None)
+        if token_row.expires_at and token_row.expires_at.replace(tzinfo=None) < now_utc:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Refresh token has expired.",
+            )
+
         sub = payload.get("sub")
         if sub is None:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token subject.")
@@ -275,7 +337,7 @@ class AuthService:
         if not user:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
 
-        if user.account_status in [AccountStatus.SUSPENDED, AccountStatus.DEACTIVATED]:
+        if user.account_status in [AccountStatus.SUSPENDED, AccountStatus.DEACTIVATED, AccountStatus.BLOCKED]:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Account is not active.",

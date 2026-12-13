@@ -145,10 +145,10 @@ export default function SubscriptionsPage() {
     try {
       // Step 1: Create Razorpay Order via Backend API
       const order = await apiClient.createSubscriptionOrder(plan.id);
-      const razorpayKey = order.key_id || process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || 'rzp_test_TeqmLkAiBwoZp0';
+      const razorpayKey = order.key_id || process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || '';
 
       // Step 2: Open Razorpay Standard Checkout Modal
-      if (typeof window !== 'undefined' && window.Razorpay) {
+      if (typeof window !== 'undefined' && window.Razorpay && razorpayKey) {
         const userEmail = localStorage.getItem('user_email') || '';
         const userMobile = localStorage.getItem('user_mobile') || '';
         const userName = localStorage.getItem('user_name') || 'Shalom Member';

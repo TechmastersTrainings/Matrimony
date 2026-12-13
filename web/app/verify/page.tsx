@@ -9,6 +9,7 @@ function VerifyOtpContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const targetParam = searchParams.get('target') || '';
+  const alreadySent = searchParams.get('sent') === '1';
 
   const [target, setTarget] = useState(targetParam);
   const [otpCode, setOtpCode] = useState('');
@@ -32,10 +33,10 @@ function VerifyOtpContent() {
   };
 
   useEffect(() => {
-    if (targetParam) {
+    if (targetParam && !alreadySent) {
       handleSendOtp();
     }
-  }, [targetParam]);
+  }, [targetParam, alreadySent]);
 
   const handleVerify = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -48,7 +49,7 @@ function VerifyOtpContent() {
 
     try {
       const res = await apiClient.verifyOtp(target.trim(), otpCode.trim(), 'REGISTRATION');
-      alert('Account created successfully! Your phone number has been verified. Welcome to Shalom.');
+      alert('Account verified successfully! Welcome to Shalom.');
       // If candidate has not finished their bio details (education, faith, family), always open profile builder wizard
       if (res && res.profile_status === 'APPROVED') {
         router.push('/dashboard');
@@ -70,10 +71,12 @@ function VerifyOtpContent() {
             ✝
           </div>
           <h1 className="text-2xl font-serif font-extrabold text-charcoal-900">
-            Verify Mobile Number
+            {target.includes('@') ? 'Verify Your Email' : 'Verify Mobile Number'}
           </h1>
           <p className="text-xs text-charcoal-600 mt-1">
-            Enter the 6-digit OTP code sent to your mobile
+            {target.includes('@')
+              ? 'Enter the 6-digit OTP code sent to your email address'
+              : 'Enter the 6-digit OTP code sent to your mobile'}
           </p>
         </div>
 

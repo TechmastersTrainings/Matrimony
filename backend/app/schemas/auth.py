@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Optional
+from typing import List, Optional
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 from backend.app.models.enums import AccountStatus, OtpType, ProfileCreatedBy, UserRole
 
@@ -31,6 +31,17 @@ class LoginRequest(BaseModel):
     password: Optional[str] = None
     otp_code: Optional[str] = None
     login_type: str = Field("password", description="'password' or 'otp'")
+    require_otp: Optional[bool] = Field(None, description="Enable 2-step mobile OTP challenge on password login")
+
+
+class LoginOtpChallengeResponse(BaseModel):
+    otp_required: bool = True
+    delivery_channel: str
+    delivery_target: str
+    masked_mobile: str
+    message: str
+    debug_otp: Optional[str] = None
+    delivery_channels: Optional[List[str]] = None
 
 
 class RefreshTokenRequest(BaseModel):
@@ -69,3 +80,4 @@ class MessageResponse(BaseModel):
     success: bool
     message: str
     debug_otp: Optional[str] = None
+    delivery_channels: Optional[List[str]] = None

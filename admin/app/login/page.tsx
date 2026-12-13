@@ -11,6 +11,9 @@ function AdminLoginFormContent() {
 
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
+  const [otpRequired, setOtpRequired] = useState(false);
+  const [otpCode, setOtpCode] = useState('');
+  const [otpHint, setOtpHint] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -36,6 +39,7 @@ function AdminLoginFormContent() {
         body: JSON.stringify({
           identifier: identifier.trim(),
           password: password,
+          otp_code: otpRequired ? otpCode.trim() : undefined,
           login_type: 'password',
         }),
       });
@@ -43,6 +47,13 @@ function AdminLoginFormContent() {
       const data = await res.json();
       if (!res.ok) {
         throw new Error(data.error?.message || data.detail || 'Invalid administrator credentials.');
+      }
+
+      if (data.otp_required) {
+        setOtpRequired(true);
+        setOtpHint(data.message || `Enter the 6-digit OTP sent to ${data.masked_mobile || 'your registered mobile/email'}.`);
+        setIsLoading(false);
+        return;
       }
 
       if (data.role !== 'ADMIN' && data.role !== 'SUPER_ADMIN') {
@@ -122,6 +133,24 @@ function AdminLoginFormContent() {
                 className="w-full text-sm px-4 py-3 rounded-xl bg-slate-50 border border-slate-200 focus:outline-none focus:border-cyan-600 focus:bg-white text-slate-900 transition-all"
               />
             </div>
+
+            {otpRequired && (
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
+                  Mobile / Email Verification OTP
+                </label>
+                {otpHint && <p className="text-[11px] text-slate-600 mb-1.5">{otpHint}</p>}
+                <input
+                  type="text"
+                  maxLength={6}
+                  required
+                  value={otpCode}
+                  onChange={(e) => setOtpCode(e.target.value)}
+                  placeholder="Enter 6-digit OTP"
+                  className="w-full text-sm px-4 py-3 rounded-xl bg-slate-50 border border-slate-200 focus:outline-none focus:border-cyan-600 focus:bg-white text-slate-900 transition-all"
+                />
+              </div>
+            )}
 
             <button
               type="submit"

@@ -1,4 +1,4 @@
-from datetime import datetime, date
+from datetime import datetime, date, timezone
 from typing import Any, Dict, Optional, Tuple
 from sqlalchemy.orm import Session
 from fastapi import HTTPException, status
@@ -91,7 +91,7 @@ class RegistrationService:
 
         draft.current_step = current_step
         draft.draft_data = merged_data
-        draft.last_saved_at = datetime.utcnow()
+        draft.last_saved_at = datetime.now(timezone.utc).replace(tzinfo=None)
 
         # Update profile completion & synchronized fields
         completion = RegistrationService.calculate_completion(merged_data)
@@ -297,8 +297,8 @@ class RegistrationService:
                 detail="Christian denomination is required to submit profile.",
             )
 
-        profile.status = ProfileStatus.APPROVED
-        profile.submitted_at = datetime.utcnow()
+        profile.status = ProfileStatus.SUBMITTED
+        profile.submitted_at = datetime.now(timezone.utc).replace(tzinfo=None)
         profile.completion_percentage = max(80, profile.completion_percentage)
 
         db.commit()

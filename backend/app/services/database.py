@@ -106,6 +106,14 @@ def get_engine():
 
 def get_session_factory():
     global _SessionFactory
+    raw_url = (
+        os.environ.get("DATABASE_URL")
+        or os.environ.get("database_url")
+        or (settings.get_database_url() if hasattr(settings, "get_database_url") else None)
+        or getattr(settings, "DATABASE_URL", None)
+    )
+    if not clean_db_url(raw_url):
+        return None
     if _SessionFactory is None:
         get_engine()
     return _SessionFactory
@@ -141,3 +149,36 @@ def check_database_health() -> Tuple[bool, str]:
     except Exception as e:
         logger.error(f"Database health check failed: {e}")
         return False, f"Database connection error: {str(e)}"
+
+
+def ensure_postgres_schema_sync(engine) -> None:
+    """Idempotently adds missing model columns to existing PostgreSQL tables to prevent schema drift crashes."""
+    if not engine or engine.dialect.name != "postgresql":
+        return
+    additive_ddl = [
+        "ALTER TABLE profiles ADD COLUMN IF NOT EXISTS father_mobile VARCHAR(20);",
+        "ALTER TABLE profiles ADD COLUMN IF NOT EXISTS mother_mobile VARCHAR(20);",
+        "ALTER TABLE profiles ADD COLUMN IF NOT EXISTS brothers_count INTEGER DEFAULT 0;",
+        "ALTER TABLE profiles ADD COLUMN IF NOT EXISTS married_brothers_count INTEGER DEFAULT 0;",
+        "ALTER TABLE profiles ADD COLUMN IF NOT EXISTS sisters_count INTEGER DEFAULT 0;",
+        "ALTER TABLE profiles ADD COLUMN IF NOT EXISTS married_sisters_count INTEGER DEFAULT 0;",
+        "ALTER TABLE profiles ADD COLUMN IF NOT EXISTS about_family TEXT;",
+        "ALTER TABLE profiles ADD COLUMN IF NOT EXISTS diet VARCHAR(40) DEFAULT 'NON_VEGETARIAN';",
+        "ALTER TABLE profiles ADD COLUMN IF NOT EXISTS smoking VARCHAR(40) DEFAULT 'NO';",
+        "ALTER TABLE profiles ADD COLUMN IF NOT EXISTS drinking VARCHAR(40) DEFAULT 'NO';",
+        "ALTER TABLE profiles ADD COLUMN IF NOT EXISTS hobbies VARCHAR(255);",
+        "ALTER TABLE profiles ADD COLUMN IF NOT EXISTS rejection_reason TEXT;",
+        "ALTER TABLE profiles ADD COLUMN IF NOT EXISTS changes_requested_notes TEXT;",
+        "ALTER TABLE profiles ADD COLUMN IF NOT EXISTS approved_data_snapshot JSONB;",
+        "ALTER TABLE user_interests ADD COLUMN IF NOT EXISTS responded_at TIMESTAMP;",
+        "ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS message_text TEXT;",
+        "ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS is_read BOOLEAN NOT NULL DEFAULT FALSE;",
+        "ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS read_at TIMESTAMP;",
+        "ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS is_redacted BOOLEAN NOT NULL DEFAULT FALSE;",
+        "ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS redaction_reason VARCHAR(100);",
+        "ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS attachment_url VARCHAR(500);",
+        "ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS attachment_type VARCHAR(50);",
+    ]
+    with engine.begin() as conn:
+        for stmt in additive_ddl:
+            conn.execute(text(stmt))

@@ -6,13 +6,21 @@ from backend.app.core.logger import logger
 
 
 def _cors_headers(request: Request) -> Dict[str, str]:
+    from backend.app.core.config import settings
+
     origin = request.headers.get("origin")
-    return {
-        "Access-Control-Allow-Origin": origin or "*",
-        "Access-Control-Allow-Credentials": "true",
-        "Access-Control-Allow-Methods": "*",
-        "Access-Control-Allow-Headers": "*",
+    allowed = settings.CORS_ORIGINS if isinstance(settings.CORS_ORIGINS, list) else []
+    headers: Dict[str, str] = {
+        "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+        "Access-Control-Allow-Headers": "Authorization, Content-Type, Accept",
     }
+    if origin and (origin in allowed or origin.endswith(".vercel.app")):
+        headers["Access-Control-Allow-Origin"] = origin
+        headers["Access-Control-Allow-Credentials"] = "true"
+        headers["Vary"] = "Origin"
+    elif allowed:
+        headers["Access-Control-Allow-Origin"] = allowed[0]
+    return headers
 
 
 class AppException(Exception):
@@ -107,14 +115,22 @@ async def validation_exception_handler(request: Request, exc: Any) -> JSONRespon
 
 
 async def global_exception_handler(request: Request, exc: Any) -> JSONResponse:
+    from backend.app.core.config import settings
+
     logger.error(f"Unhandled exception on {request.method} {request.url}: {exc}", exc_info=True)
+    is_prod = str(getattr(settings, "ENVIRONMENT", "production")).lower() == "production" and not getattr(settings, "DEBUG", False)
+    client_message = (
+        "An unexpected server error occurred. Please try again later."
+        if is_prod
+        else f"Internal server error: {str(exc)}"
+    )
     return JSONResponse(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
         headers=_cors_headers(request),
         content={
             "success": False,
             "error": {
-                "message": f"Internal server error: {str(exc)}",
+                "message": client_message,
                 "type": "InternalServerError",
                 "details": {},
             },
