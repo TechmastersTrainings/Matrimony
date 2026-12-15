@@ -401,7 +401,7 @@ async def get_settings(
     current_user: User = Depends(require_admin_user),
     db: Session = Depends(get_db),
 ):
-    settings_list = db.query(PlatformSetting).all()
+    settings_list = db.query(PlatformSetting).filter(PlatformSetting.category != "SYSTEM_SECRET").all()
     return {
         "settings": [
             {"id": s.id, "key": s.key, "value": s.value, "description": s.description, "category": s.category}

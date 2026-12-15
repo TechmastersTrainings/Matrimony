@@ -123,13 +123,56 @@ def seed_default_admin(db: Session):
         logger.info("Super Admin already initialized by peer worker.")
 
 
+def ensure_jwt_signing_secret(db: Optional[Session]) -> None:
+    """Ensure JWT_SECRET_KEY is configured cleanly across all workers without hardcoding secrets."""
+    if getattr(settings, "JWT_SECRET_KEY", ""):
+        return
+
+    import secrets
+    from sqlalchemy.exc import IntegrityError
+    from backend.app.models.settings import PlatformSetting
+
+    generated = secrets.token_urlsafe(48)
+    if db is not None:
+        try:
+            row = db.query(PlatformSetting).filter(PlatformSetting.key == "jwt_signing_secret").first()
+            if not row:
+                row = PlatformSetting(
+                    key="jwt_signing_secret",
+                    value=generated,
+                    description="Auto-generated runtime JWT signing key when JWT_SECRET_KEY env var is unset",
+                    category="SYSTEM_SECRET",
+                )
+                db.add(row)
+                db.commit()
+                db.refresh(row)
+            if row and row.value:
+                settings.JWT_SECRET_KEY = str(row.value)
+                logger.warning(
+                    "JWT_SECRET_KEY env var not set; using shared persistent secret from platform_settings. "
+                    "Set JWT_SECRET_KEY in Render Environment Variables for explicit key control."
+                )
+                return
+        except IntegrityError:
+            db.rollback()
+            row = db.query(PlatformSetting).filter(PlatformSetting.key == "jwt_signing_secret").first()
+            if row and row.value:
+                settings.JWT_SECRET_KEY = str(row.value)
+                return
+        except Exception as e:
+            db.rollback()
+            logger.warning(f"Could not sync jwt_signing_secret from database: {e}")
+
+    settings.JWT_SECRET_KEY = generated
+    logger.critical("JWT_SECRET_KEY env var and DB secret unavailable; generated temporary in-memory key.")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info(f"Starting {settings.APP_NAME} in [{settings.ENVIRONMENT}] environment.")
-    if str(settings.ENVIRONMENT).lower() == "production" and not settings.JWT_SECRET_KEY:
-        raise RuntimeError("JWT_SECRET_KEY must be set in production environment variables.")
 
     # Initialize & sync DB schema
+    db_initialized = False
     try:
         from backend.app.services.database import ensure_postgres_schema_sync
         engine = get_engine()
@@ -140,10 +183,20 @@ async def lifespan(app: FastAPI):
             factory = get_session_factory()
             if factory:
                 with factory() as db:
-                    PaymentService.initialize_default_plans(db)
+                    from sqlalchemy.exc import IntegrityError
+                    ensure_jwt_signing_secret(db)
+                    try:
+                        PaymentService.initialize_default_plans(db)
+                    except IntegrityError:
+                        db.rollback()
+                        logger.info("Default subscription plans already initialized by peer worker.")
                     seed_default_admin(db)
+                    db_initialized = True
     except Exception as e:
         logger.warning(f"Database table initialization notice: {e}")
+
+    if not db_initialized:
+        ensure_jwt_signing_secret(None)
 
     yield
     logger.info(f"Shutting down {settings.APP_NAME}.")
